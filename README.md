@@ -126,7 +126,7 @@ npm run check
 PATENT_DATA=<dir> npm run test:real  # opt-in: splits one real week per format
 ```
 
-`PATENT_DATA` is a [patent-fetch](https://github.com/ipalytics/patent-fetch) disk store, which keeps
+`PATENT_DATA` is a [patent-fetch](https://github.com/ipference/patent-fetch) disk store, which keeps
 each zip at `uspto/<product>/<year>/<zip>`.
 
 ### Releasing

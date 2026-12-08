@@ -28,7 +28,7 @@ output or `types` exports.
 
 ## Code style
 
-Same rules as [patent-fetch](https://github.com/ipalytics/patent-fetch):
+Same rules as [patent-fetch](https://github.com/ipference/patent-fetch):
 
 - **Modern ESM JavaScript** (`.mjs`), developed on the Node version in [.nvmrc](.nvmrc). `lib/` and
   `bin/` run on every version in `package.json` `engines`, and CI tests each line: feature-detect

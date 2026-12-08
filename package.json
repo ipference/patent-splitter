@@ -7,15 +7,15 @@
     "patents",
     "uspto"
   ],
-  "homepage": "https://github.com/ipalytics/patent-splitter#readme",
+  "homepage": "https://github.com/ipference/patent-splitter#readme",
   "bugs": {
-    "url": "https://github.com/ipalytics/patent-splitter/issues"
+    "url": "https://github.com/ipference/patent-splitter/issues"
   },
   "license": "MIT",
-  "author": "Ryan Roemer <ryan@ipalytics.com>",
+  "author": "Ryan Roemer <ryan@ipference.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ipalytics/patent-splitter.git"
+    "url": "git+https://github.com/ipference/patent-splitter.git"
   },
   "bin": {
     "patent-splitter": "bin/patent-splitter.mjs"
