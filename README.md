@@ -42,14 +42,23 @@ like `US6838079B2-SEQLST-1` and `part: "sequence"`.
 
 ```sh
 patent-splitter pftaps19760106_wk01.zip --out split/
-# 1379 documents from 1 members to split/
+# 1379 documents from 1 member to split/
+
+patent-splitter zips/ipg24*.zip --out split-2024/   # several zips, one manifest
 ```
 
-This writes one gzipped document per file, `split/<zip name>/<id>.<ext>.gz`, plus
-`split/manifest.jsonl`. A repeated `id` within a run gets `-<index>` appended. A document with no
-readable number stops the run with an error. `--skip-sequences` writes no files for sequence
-listings; the manifest still lists them, with a `null` `path`. `--out` must be empty or absent;
-`--force` writes into a non-empty one (old files stay, the manifest is rewritten).
+This writes one gzipped document per file, `split/<zip name>/<id>.<ext>.gz`, plus one
+`split/manifest.jsonl` for the run. Every zip is checked before anything is written: it must open,
+have a known format, and not share a name with another. A repeated `id` within a zip gets
+`-<index>` appended. A document with no readable number stops the run with an error.
+
+Zips are split one at a time, in the order given. To go faster, split the list across several runs,
+each with its own `--out`.
+
+- `--skip-sequences` writes no files for sequence listings; the manifest still lists them, with a
+  `null` `path`.
+- `--out` must be empty or absent. `--force` writes into a non-empty one: old files stay, but the
+  manifest is rewritten, so pass all the zips in one run.
 
 ### Revisions and repeated ids
 

@@ -134,7 +134,7 @@ describe("cli: split", () => {
     const { code, stdout, stderr } = await cli(zip, "--out", out);
     assert.equal(stderr, "");
     assert.equal(code, 0);
-    assert.equal(stdout, `3 documents from 1 members to ${out}\n`);
+    assert.equal(stdout, `3 documents from 1 member to ${out}\n`);
 
     const doc = (/** @type {number} */ index) => ({
       source: zip,
@@ -222,7 +222,7 @@ describe("cli: split", () => {
     const out = join(dir, "dup-out");
     const { code, stdout } = await cli(dupZip, "--out", out, "--format", "aps");
     assert.equal(code, 0);
-    assert.equal(stdout, `2 documents from 1 members to ${out}\n`);
+    assert.equal(stdout, `2 documents from 1 member to ${out}\n`);
 
     const lines = (await readFile(join(out, "manifest.jsonl"), "utf8")).trimEnd().split("\n");
     const entries = lines.map((line) => JSON.parse(line));
@@ -253,11 +253,6 @@ describe("cli: split", () => {
       stdout: "",
       stderr: "patent-splitter: <zip>: required\n",
     });
-    assert.deepEqual(await cli(zip, zip, "--out", out), {
-      code: 1,
-      stdout: "",
-      stderr: "patent-splitter: <zip>: expected one file, got 2\n",
-    });
     assert.deepEqual(await cli(zip, "--out", out, "--format", "nope"), {
       code: 1,
       stdout: "",
@@ -265,11 +260,19 @@ describe("cli: split", () => {
     });
   });
 
-  test("a missing zip is an unexpected error", async () => {
-    const { code, stdout, stderr } = await cli(join(dir, "none.zip"), "--out", join(dir, "o2"));
-    assert.equal(code, 1);
-    assert.equal(stdout, "");
-    assert.match(stderr, /^patent-splitter: unexpected error: ENOENT/);
+  test("a missing zip or a directory is a usage error", async () => {
+    const out = join(dir, "never");
+    const none = join(dir, "none.zip");
+    assert.deepEqual(await cli(none, "--out", out), {
+      code: 1,
+      stdout: "",
+      stderr: `patent-splitter: <zip>: ${none} not found\n`,
+    });
+    assert.deepEqual(await cli(dir, "--out", out), {
+      code: 1,
+      stdout: "",
+      stderr: `patent-splitter: <zip>: ${dir} is not a file\n`,
+    });
   });
 });
 
@@ -306,7 +309,7 @@ describe("cli: sequence listings", () => {
     const out = join(dir, "all");
     const { code, stdout } = await cli(zip, "--out", out);
     assert.equal(code, 0);
-    assert.equal(stdout, `3 documents from 1 members to ${out}\n`);
+    assert.equal(stdout, `3 documents from 1 member to ${out}\n`);
     assert.deepEqual(await manifest(out), [
       { id: "USD500561S1", part: "patent", path: "ipg050104/USD500561S1.xml.gz" },
       { id: "USD500566S1", part: "patent", path: "ipg050104/USD500566S1.xml.gz" },
@@ -322,7 +325,7 @@ describe("cli: sequence listings", () => {
     const out = join(dir, "skip");
     const { code, stdout } = await cli(zip, "--out", out, "--skip-sequences");
     assert.equal(code, 0);
-    assert.equal(stdout, `2 documents from 1 members to ${out}, 1 sequence listings skipped\n`);
+    assert.equal(stdout, `2 documents from 1 member to ${out}, 1 sequence listing skipped\n`);
     assert.deepEqual(await manifest(out), [
       { id: "USD500561S1", part: "patent", path: "ipg050104/USD500561S1.xml.gz" },
       { id: "USD500566S1", part: "patent", path: "ipg050104/USD500566S1.xml.gz" },
@@ -421,7 +424,7 @@ describe("cli: header-only members", () => {
     const out = join(dir, "repeat-out");
     const { code, stdout } = await cli(zip, "--out", out);
     assert.equal(code, 0);
-    assert.equal(stdout, `2 documents from 1 members to ${out}\n`);
+    assert.equal(stdout, `2 documents from 1 member to ${out}\n`);
     assert.deepEqual(await manifest(out), [
       { member: "pftaps_a.txt", headerLength: 42, index: undefined },
       { member: "pftaps_a.txt", headerLength: undefined, index: 0 },
@@ -471,7 +474,7 @@ describe("cli: --out must be empty", () => {
     await writeFile(join(out, "old.txt"), "old");
     const { code, stdout } = await cli(zip, "--out", out, "--force");
     assert.equal(code, 0);
-    assert.equal(stdout, `1 documents from 1 members to ${out}\n`);
+    assert.equal(stdout, `1 document from 1 member to ${out}\n`);
     assert.deepEqual((await readdir(out)).sort(), ["manifest.jsonl", "old.txt", "week"]);
   });
 
@@ -537,5 +540,173 @@ describe("cli: output folders", () => {
     const files = ["US6838439B2-SEQLST-1.xml.gz", "USD500561S1.xml.gz", "USD500566S1.xml.gz"];
     assert.deepEqual((await readdir(join(out, "ipg050104"))).toSorted(), files);
     assert.deepEqual((await readdir(join(out, "ipg050104_r1"))).toSorted(), files);
+  });
+
+  test("a zip named only with dots fails before anything is written", async () => {
+    const xml = await readFile(join(import.meta.dirname, "fixtures/xml/ipg050104-excerpt.xml"));
+    const bytes = await zipBytes({ entries: [{ name: "ipg050104.xml", data: xml }] });
+    const empty = join(dir, ".zip");
+    const self = join(dir, "..zip");
+    const parent = join(dir, "...zip");
+    for (const zip of [empty, self, parent]) {
+      await writeFile(zip, bytes);
+    }
+
+    const out = join(dir, "never");
+    for (const { zips, named } of [
+      { zips: [empty], named: empty },
+      { zips: [self], named: self },
+      { zips: [parent], named: parent },
+      { zips: [empty, self], named: empty },
+    ]) {
+      assert.deepEqual(await cli(...zips, "--out", out), {
+        code: 1,
+        stdout: "",
+        stderr: `patent-splitter: <zip>: ${named} has no name to use for its output folder\n`,
+      });
+      await assert.rejects(readdir(out), { code: "ENOENT" });
+    }
+  });
+});
+
+describe("cli: several zips", () => {
+  /** @type {string} */
+  let dir;
+  /** @type {Buffer} */
+  let fixture;
+  /** @type {string} */
+  let first;
+  /** @type {string} */
+  let second;
+
+  before(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cli-several-test-"));
+    fixture = await readFile(
+      join(import.meta.dirname, "fixtures/aps/pftaps19760106_wk01-excerpt.txt"),
+    );
+    const xml = await readFile(join(import.meta.dirname, "fixtures/xml/ipg050104-excerpt.xml"));
+
+    first = join(dir, "week1.zip");
+    second = join(dir, "week2.zip");
+    await writeFile(
+      first,
+      await zipBytes({ entries: [{ name: "pftaps_a.txt", data: fixture.subarray(0, 24110) }] }),
+    );
+    await writeFile(second, await zipBytes({ entries: [{ name: "ipg050104.xml", data: xml }] }));
+  });
+
+  after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /**
+   * @param {string} out
+   * @returns {Promise<{ source: string, index?: number, path?: string | null }[]>}
+   */
+  const manifest = async (out) =>
+    (await readFile(join(out, "manifest.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .map(({ source, index, path }) => ({ source, index, path }));
+
+  test("go to one manifest, in the order given", async () => {
+    const out = join(dir, "both");
+    assert.deepEqual(await cli(second, first, "--out", out, "--skip-sequences"), {
+      code: 0,
+      stdout: `3 documents from 2 members in 2 zips to ${out}, 1 sequence listing skipped\n`,
+      stderr: "",
+    });
+    assert.deepEqual(await manifest(out), [
+      { source: second, index: 0, path: "week2/USD500561S1.xml.gz" },
+      { source: second, index: 1, path: "week2/USD500566S1.xml.gz" },
+      { source: second, index: 2, path: null },
+      { source: first, index: undefined, path: undefined },
+      { source: first, index: 0, path: "week1/USRE28671.txt.gz" },
+    ]);
+    assert.deepEqual((await readdir(join(out, "week1"))).toSorted(), ["USRE28671.txt.gz"]);
+    assert.deepEqual((await readdir(join(out, "week2"))).toSorted(), [
+      "USD500561S1.xml.gz",
+      "USD500566S1.xml.gz",
+    ]);
+  });
+
+  test("an id in two zips keeps its plain name in each folder", async () => {
+    const copy = join(dir, "week1_r1.zip");
+    await writeFile(copy, await readFile(first));
+    const out = join(dir, "same-id");
+    const { code } = await cli(first, copy, "--out", out);
+    assert.equal(code, 0);
+    assert.deepEqual(
+      (await manifest(out)).flatMap(({ path }) => path ?? []),
+      ["week1/USRE28671.txt.gz", "week1_r1/USRE28671.txt.gz"],
+    );
+  });
+
+  test("a bad zip fails by name before anything is written", async () => {
+    const out = join(dir, "never");
+    const missing = join(dir, "none.zip");
+    const damaged = join(dir, "damaged.zip");
+    const unknown = join(dir, "unknown.zip");
+    await writeFile(damaged, "not a zip");
+    await writeFile(unknown, await zipBytes({ entries: [{ name: "a.txt", data: "a" }] }));
+
+    for (const { zip, error } of [
+      { zip: missing, error: `<zip>: ${missing} not found` },
+      {
+        zip: damaged,
+        error: `unexpected error: ${damaged}: no end of central directory record`,
+      },
+      {
+        zip: unknown,
+        error: `--format: can't tell the format of member a.txt; pass --format (in ${unknown})`,
+      },
+    ]) {
+      assert.deepEqual(await cli(first, zip, "--out", out), {
+        code: 1,
+        stdout: "",
+        stderr: `patent-splitter: ${error}\n`,
+      });
+      await assert.rejects(readdir(out), { code: "ENOENT" });
+    }
+  });
+
+  test("zips that share an output folder fail before anything is written", async () => {
+    const out = join(dir, "never");
+    const other = join(dir, "sub", "WEEK1.zip");
+    await mkdir(join(dir, "sub"));
+    await writeFile(other, await readFile(first));
+
+    for (const zip of [first, other]) {
+      assert.deepEqual(await cli(first, zip, "--out", out), {
+        code: 1,
+        stdout: "",
+        stderr: `patent-splitter: <zip>: ${first} and ${zip} have the same output folder\n`,
+      });
+      await assert.rejects(readdir(out), { code: "ENOENT" });
+    }
+  });
+
+  test("a failure partway names its zip and keeps the earlier zip's lines", async () => {
+    const out = join(dir, "partway");
+    const bad = join(dir, "bad.zip");
+    // A document with no WKU line has no number.
+    await writeFile(
+      bad,
+      await zipBytes({ entries: [{ name: "pftaps_b.txt", data: "PATN\r\nSRC  5\r\n" }] }),
+    );
+    const { code, stdout, stderr } = await cli(first, bad, "--out", out);
+    assert.equal(code, 1);
+    assert.equal(stdout, "");
+    assert.ok(
+      stderr.startsWith(
+        `patent-splitter: unexpected error: ${bad}: pftaps_b.txt: document 0 at offset 0 has no id`,
+      ),
+      stderr,
+    );
+    assert.deepEqual(await manifest(out), [
+      { source: first, index: undefined, path: undefined },
+      { source: first, index: 0, path: "week1/USRE28671.txt.gz" },
+    ]);
   });
 });
