@@ -1,5 +1,9 @@
 # Patent Splitter ✂️
 
+[![npm version](https://img.shields.io/npm/v/patent-splitter)](https://www.npmjs.com/package/patent-splitter)
+[![CI](https://github.com/ipference/patent-splitter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ipference/patent-splitter/actions/workflows/ci.yml)
+[![license](https://img.shields.io/npm/l/patent-splitter)](https://github.com/ipference/patent-splitter/blob/main/LICENSE)
+
 Split bulk patent files into individual documents.
 
 A USPTO weekly full-text zip holds one large file with thousands of patents in it.
