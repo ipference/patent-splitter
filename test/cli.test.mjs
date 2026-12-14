@@ -541,6 +541,32 @@ describe("cli: output folders", () => {
     assert.deepEqual((await readdir(join(out, "ipg050104"))).toSorted(), files);
     assert.deepEqual((await readdir(join(out, "ipg050104_r1"))).toSorted(), files);
   });
+
+  test("a zip named only with dots fails before anything is written", async () => {
+    const xml = await readFile(join(import.meta.dirname, "fixtures/xml/ipg050104-excerpt.xml"));
+    const bytes = await zipBytes({ entries: [{ name: "ipg050104.xml", data: xml }] });
+    const empty = join(dir, ".zip");
+    const self = join(dir, "..zip");
+    const parent = join(dir, "...zip");
+    for (const zip of [empty, self, parent]) {
+      await writeFile(zip, bytes);
+    }
+
+    const out = join(dir, "never");
+    for (const { zips, named } of [
+      { zips: [empty], named: empty },
+      { zips: [self], named: self },
+      { zips: [parent], named: parent },
+      { zips: [empty, self], named: empty },
+    ]) {
+      assert.deepEqual(await cli(...zips, "--out", out), {
+        code: 1,
+        stdout: "",
+        stderr: `patent-splitter: <zip>: ${named} has no name to use for its output folder\n`,
+      });
+      await assert.rejects(readdir(out), { code: "ENOENT" });
+    }
+  });
 });
 
 describe("cli: several zips", () => {

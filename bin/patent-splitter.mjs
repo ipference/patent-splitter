@@ -136,7 +136,7 @@ const checkZip = async (zip) => {
 /**
  * @param {string[]} zips
  * @returns {void}
- * @throws {UsageError} when two zips would write to the same output folder
+ * @throws {UsageError} when a zip's name gives no output folder, or two zips would share one
  */
 const checkFolders = (zips) => {
   /** @type {Map<string, string>} */
@@ -145,6 +145,11 @@ const checkFolders = (zips) => {
   for (const zip of zips) {
     // Lowercase, since macOS and Windows disks usually ignore case.
     const folder = zipStem(zip).toLowerCase();
+    // `.zip`, `..zip`, and `...zip` would write to `--out` itself or its parent.
+    if (/^\.*$/.test(folder)) {
+      throw new UsageError(`<zip>: ${zip} has no name to use for its output folder`);
+    }
+
     const other = seen.get(folder);
     if (other !== undefined) {
       throw new UsageError(`<zip>: ${other} and ${zip} have the same output folder`);
