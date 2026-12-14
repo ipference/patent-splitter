@@ -18,10 +18,10 @@ import { listEntries } from "../lib/zip.mjs";
 
 const gzipAsync = promisify(gzip);
 
-const USAGE = `Usage: patent-splitter <zip> --out <dir> [--format NAME] [--skip-sequences] [--force]
+const USAGE = `Usage: patent-splitter <zip>... --out <dir> [--format NAME] [--skip-sequences] [--force]
 
-Split a bulk patent zip into individual documents, byte for byte. Writes
-<dir>/<zip name>/<id>.<ext>.gz for each document and <dir>/manifest.jsonl.
+Split bulk patent zips into individual documents, byte for byte. Writes
+<dir>/<zip name>/<id>.<ext>.gz for each document and one <dir>/manifest.jsonl.
 
 Options:
   --out <dir>      Output directory (required); must be empty or absent
@@ -97,21 +97,104 @@ const checkOut = async ({ out, force }) => {
 };
 
 /**
- * @param {{ zip: string, out: string, format?: string, skipSequences?: boolean, force?: boolean }} opts
- * @returns {Promise<string>} the summary line
+ * Name the zip in an error about it, since a run can cover many.
+ *
+ * @param {{ zip: string, err: unknown }} opts
+ * @returns {Error} a `UsageError` stays one, with its flag still first
  */
-const run = async ({ zip, out, format, skipSequences = false, force = false }) => {
-  await checkOut({ out, force });
+const zipError = ({ zip, err }) => {
+  const message = err instanceof Error ? err.message : String(err);
 
-  const source = await fileSource(zip);
-  // Members split will read, in order; one with bytes but no documents is all header.
-  const splittable = (await listEntries({ source })).filter(
-    ({ name }) => formatFor({ member: name, format }) !== null,
-  );
+  return err instanceof UsageError
+    ? new UsageError(`${message} (in ${zip})`, { cause: err })
+    : new Error(`${zip}: ${message}`, { cause: err });
+};
+
+/**
+ * @param {string} zip
+ * @returns {Promise<void>}
+ * @throws {UsageError} when `zip` is missing or isn't a file
+ */
+const checkZip = async (zip) => {
+  /** @type {import("node:fs").Stats} */
+  let info;
+  try {
+    info = await stat(zip);
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      throw new UsageError(`<zip>: ${zip} not found`, { cause: err });
+    }
+
+    throw err;
+  }
+
+  if (!info.isFile()) {
+    throw new UsageError(`<zip>: ${zip} is not a file`);
+  }
+};
+
+/**
+ * @param {string[]} zips
+ * @returns {void}
+ * @throws {UsageError} when two zips would write to the same output folder
+ */
+const checkFolders = (zips) => {
+  /** @type {Map<string, string>} */
+  const seen = new Map();
+
+  for (const zip of zips) {
+    // Lowercase, since macOS and Windows disks usually ignore case.
+    const folder = zipStem(zip).toLowerCase();
+    const other = seen.get(folder);
+    if (other !== undefined) {
+      throw new UsageError(`<zip>: ${other} and ${zip} have the same output folder`);
+    }
+
+    seen.set(folder, zip);
+  }
+};
+
+/**
+ * A zip that's ready to split.
+ *
+ * @typedef {object} Input
+ * @property {string} zip the path as given
+ * @property {import("../lib/source.mjs").Source} source
+ * @property {import("../lib/zip.mjs").Entry[]} splittable the members `split` will read, in order
+ */
+
+/**
+ * @param {{ zip: string, format?: string }} opts
+ * @returns {Promise<Input>}
+ * @throws {Error} when the zip is missing or damaged, or a member's format can't be determined
+ */
+const openZip = async ({ zip, format }) => {
+  await checkZip(zip);
+
+  try {
+    const source = await fileSource(zip);
+    const splittable = (await listEntries({ source })).filter(
+      ({ name }) => formatFor({ member: name, format }) !== null,
+    );
+
+    return { zip, source, splittable };
+  } catch (err) {
+    // An unknown --format isn't about this zip.
+    throw err instanceof UsageError && format !== undefined ? err : zipError({ zip, err });
+  }
+};
+
+/** @typedef {{ documents: number, members: number, warned: number, skipped: number }} Counts */
+
+/**
+ * Split one zip into its folder under `out`, adding its lines to the manifest.
+ *
+ * @param {Input & { manifest: import("node:fs").WriteStream, out: string, format?: string,
+ *   skipSequences: boolean }} opts
+ * @returns {Promise<Counts>}
+ */
+const splitZip = async ({ zip, source, splittable, manifest, out, format, skipSequences }) => {
   const sha = await sourceSha256({ path: zip });
-  await mkdir(out, { recursive: true });
-
-  const manifest = createWriteStream(join(out, "manifest.jsonl"));
   const folder = zipStem(zip);
   /** @type {Set<string>} names used so far in `folder` */
   const used = new Set();
@@ -134,6 +217,7 @@ const run = async ({ zip, out, format, skipSequences = false, force = false }) =
         return;
       }
 
+      // One with bytes but no documents is all header.
       if (entry.size > 0) {
         const line = {
           source: zip,
@@ -146,78 +230,126 @@ const run = async ({ zip, out, format, skipSequences = false, force = false }) =
     }
   };
 
-  try {
-    for await (const doc of split({ source, format })) {
-      members.add(doc.member);
+  for await (const doc of split({ source, format })) {
+    members.add(doc.member);
 
-      // Index 0 starts a member, even one whose name repeats an earlier member's.
-      if (doc.index === 0) {
-        await headerOnly({ stop: doc.member });
-      }
+    // Index 0 starts a member, even one whose name repeats an earlier member's.
+    if (doc.index === 0) {
+      await headerOnly({ stop: doc.member });
+    }
 
-      if (doc.index === 0 && doc.offset > 0) {
-        const line = {
-          source: zip,
-          sourceSha256: sha,
-          member: doc.member,
-          headerLength: doc.offset,
-        };
-        await writeLine({ stream: manifest, line: JSON.stringify(line) });
-      }
-
-      /** @type {string | null} */
-      let path = null;
-      if (skipSequences && doc.part === "sequence") {
-        skipped++;
-      } else {
-        const name = used.has(doc.id) ? `${doc.id}-${doc.index}` : doc.id;
-        used.add(name);
-
-        path = `${folder}/${name}.${doc.ext}.gz`;
-        await mkdir(join(out, folder), { recursive: true });
-        await writeFile(join(out, path), await gzipAsync(doc.bytes));
-      }
-
+    if (doc.index === 0 && doc.offset > 0) {
       const line = {
         source: zip,
         sourceSha256: sha,
         member: doc.member,
-        index: doc.index,
-        offset: doc.offset,
-        length: doc.bytes.length,
-        sha256: createHash("sha256").update(doc.bytes).digest("hex"),
-        type: doc.type,
-        number: doc.number,
-        sourceNumber: doc.sourceNumber,
-        kind: doc.kind,
-        date: doc.date,
-        id: doc.id,
-        part: doc.part,
-        path,
-        ...(doc.warnings.length > 0 && { warnings: doc.warnings }),
+        headerLength: doc.offset,
       };
       await writeLine({ stream: manifest, line: JSON.stringify(line) });
-
-      if (path !== null) {
-        documents++;
-      }
-
-      if (doc.warnings.length > 0) {
-        warned++;
-      }
     }
 
-    await headerOnly({});
+    /** @type {string | null} */
+    let path = null;
+    if (skipSequences && doc.part === "sequence") {
+      skipped++;
+    } else {
+      const name = used.has(doc.id) ? `${doc.id}-${doc.index}` : doc.id;
+      used.add(name);
+
+      path = `${folder}/${name}.${doc.ext}.gz`;
+      await mkdir(join(out, folder), { recursive: true });
+      await writeFile(join(out, path), await gzipAsync(doc.bytes));
+    }
+
+    const line = {
+      source: zip,
+      sourceSha256: sha,
+      member: doc.member,
+      index: doc.index,
+      offset: doc.offset,
+      length: doc.bytes.length,
+      sha256: createHash("sha256").update(doc.bytes).digest("hex"),
+      type: doc.type,
+      number: doc.number,
+      sourceNumber: doc.sourceNumber,
+      kind: doc.kind,
+      date: doc.date,
+      id: doc.id,
+      part: doc.part,
+      path,
+      ...(doc.warnings.length > 0 && { warnings: doc.warnings }),
+    };
+    await writeLine({ stream: manifest, line: JSON.stringify(line) });
+
+    if (path !== null) {
+      documents++;
+    }
+
+    if (doc.warnings.length > 0) {
+      warned++;
+    }
+  }
+
+  await headerOnly({});
+
+  return { documents, members: members.size, warned, skipped };
+};
+
+/**
+ * @param {{ n: number, noun: string }} opts
+ * @returns {string} such as `1 member` or `2 members`
+ */
+const count = ({ n, noun }) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/**
+ * @param {{ zips: string[], out: string, format?: string, skipSequences?: boolean, force?: boolean }} opts
+ * @returns {Promise<string>} the summary line
+ */
+const run = async ({ zips, out, format, skipSequences = false, force = false }) => {
+  await checkOut({ out, force });
+  checkFolders(zips);
+
+  // Check every zip first, so a bad one fails before anything is written.
+  /** @type {Input[]} */
+  const inputs = [];
+  for (const zip of zips) {
+    inputs.push(await openZip({ zip, format }));
+  }
+
+  await mkdir(out, { recursive: true });
+
+  const manifest = createWriteStream(join(out, "manifest.jsonl"));
+  /** @type {Counts} */
+  const total = { documents: 0, members: 0, warned: 0, skipped: 0 };
+
+  try {
+    for (const input of inputs) {
+      try {
+        const counts = await splitZip({ ...input, manifest, out, format, skipSequences });
+
+        total.documents += counts.documents;
+        total.members += counts.members;
+        total.warned += counts.warned;
+        total.skipped += counts.skipped;
+      } catch (err) {
+        throw zipError({ zip: input.zip, err });
+      }
+    }
   } finally {
     await closeStream({ stream: manifest });
   }
 
+  const documents = count({ n: total.documents, noun: "document" });
+  const members = count({ n: total.members, noun: "member" });
+  const where = zips.length > 1 ? ` in ${zips.length} zips` : "";
   const notes = [
-    ...(warned > 0 ? [`${warned} with warnings`] : []),
-    ...(skipped > 0 ? [`${skipped} sequence listings skipped`] : []),
+    ...(total.warned > 0 ? [`${total.warned} with warnings`] : []),
+    ...(total.skipped > 0
+      ? [`${count({ n: total.skipped, noun: "sequence listing" })} skipped`]
+      : []),
   ];
 
-  return [`${documents} documents from ${members.size} members to ${out}`, ...notes].join(", ");
+  return [`${documents} from ${members}${where} to ${out}`, ...notes].join(", ");
 };
 
 /**
@@ -284,13 +416,8 @@ const main = async ({ argv }) => {
       return 1;
     }
 
-    const [zip, ...extra] = positionals;
-    if (zip === undefined) {
+    if (positionals.length === 0) {
       throw new UsageError("<zip>: required");
-    }
-
-    if (extra.length > 0) {
-      throw new UsageError(`<zip>: expected one file, got ${positionals.length}`);
     }
 
     if (values.out === undefined) {
@@ -299,7 +426,7 @@ const main = async ({ argv }) => {
 
     console.log(
       await run({
-        zip,
+        zips: positionals,
         out: values.out,
         format: values.format,
         skipSequences: values["skip-sequences"],
