@@ -42,6 +42,7 @@
     "check:fix": "npm run lint:fix && npm run format:fix",
     "dep:check": "npx npm-check-updates",
     "check:types": "tsc",
+    "release:version": "changeset version && npm install --package-lock-only --ignore-scripts",
     "test": "node --test test/*.test.mjs",
     "test:real": "node --test test/real.test.mjs"
   },
