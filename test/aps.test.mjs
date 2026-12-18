@@ -211,6 +211,18 @@ describe("aps identify", () => {
     ]);
   });
 
+  test("reports an ISD with an impossible year", () => {
+    assert.deepEqual(identify("PATN\r\nWKU  RE0286710\r\nISD  91760203\r\n"), {
+      number: "RE28671",
+      sourceNumber: "RE0286710",
+      kind: null,
+      date: null,
+      id: "USRE28671",
+      part: "patent",
+      warnings: ['ISD invalid: "91760203"'],
+    });
+  });
+
   test("a short WKU is invalid, not missing", () => {
     assert.deepEqual(identify("PATN\r\nWKU  0393027\r\nISD  19760106\r\n").warnings, [
       'WKU invalid: "0393027"',
