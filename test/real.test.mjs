@@ -114,3 +114,15 @@ describe("real ipa050106", { skip: data ? false : "PATENT_DATA is not set" }, ()
     });
   });
 });
+
+describe("real ipa230921", { skip: data ? false : "PATENT_DATA is not set" }, () => {
+  // 1,469 of these start on the previous document's last line, 105 of them after a sequence listing.
+  test("splits into 8,898 documents, including those that share a line", async () => {
+    await assertWeek({
+      zip: "uspto/appxml/2023/ipa230921.zip",
+      count: 8898,
+      first: "US20230292642A1",
+      sequences: 409,
+    });
+  });
+});

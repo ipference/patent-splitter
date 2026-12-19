@@ -187,7 +187,11 @@ const assertFixture = async ({ name, format, rows }) => {
     createReadStream(path, { highWaterMark: 64 })
   );
   const pieces = [];
-  for await (const piece of splitAtLines({ chunks, marker: format.marker })) {
+  for await (const piece of splitAtLines({
+    chunks,
+    marker: format.marker,
+    closers: format.closers,
+  })) {
     pieces.push(piece);
   }
 
@@ -208,12 +212,36 @@ const assertFixture = async ({ name, format, rows }) => {
 describe("xml formats", () => {
   test("have their constants", () => {
     assert.deepEqual(
-      [pg, ipg, pa, ipa].map(({ name, type, marker, ext }) => ({ name, type, marker, ext })),
+      [pg, ipg, pa, ipa].map(({ name, type, marker, closers, ext }) => ({
+        name,
+        type,
+        marker,
+        closers,
+        ext,
+      })),
       [
-        { name: "pg", type: "grant", marker: "<?xml", ext: "xml" },
-        { name: "ipg", type: "grant", marker: "<?xml", ext: "xml" },
-        { name: "pa", type: "application", marker: "<?xml", ext: "xml" },
-        { name: "ipa", type: "application", marker: "<?xml", ext: "xml" },
+        { name: "pg", type: "grant", marker: "<?xml", closers: ["</PATDOC>"], ext: "xml" },
+        {
+          name: "ipg",
+          type: "grant",
+          marker: "<?xml",
+          closers: ["</us-patent-grant>", "</sequence-cwu>"],
+          ext: "xml",
+        },
+        {
+          name: "pa",
+          type: "application",
+          marker: "<?xml",
+          closers: ["</patent-application-publication>"],
+          ext: "xml",
+        },
+        {
+          name: "ipa",
+          type: "application",
+          marker: "<?xml",
+          closers: ["</us-patent-application>", "</sequence-cwu>"],
+          ext: "xml",
+        },
       ],
     );
   });
@@ -225,6 +253,73 @@ describe("xml fixtures", () => {
       await assertFixture({ name, format, rows });
     });
   }
+});
+
+describe("documents on one line", () => {
+  /**
+   * @param {{ format: import("../lib/formats/format.mjs").Format, data: string }} opts
+   * @returns {Promise<(string | null)[]>} the id of each document
+   */
+  const idsOf = async ({ format, data }) => {
+    const ids = [];
+    for await (const piece of splitAtLines({
+      chunks: Readable.from([Buffer.from(data)]),
+      marker: format.marker,
+      closers: format.closers,
+    })) {
+      ids.push(format.identify(piece.bytes).id);
+    }
+
+    return ids;
+  };
+
+  /** @param {{ root: string, number: string, kind: string, attrs?: string, body?: string }} opts */
+  const whole = ({ root, body = "", ...rest }) => `${v4({ root, ...rest })}${body}</${root}>`;
+
+  test("split after an application, and after its sequence listing", async () => {
+    const root = "us-patent-application";
+    const data =
+      whole({ root, number: "20230292686", kind: "A1" }) +
+      whole({
+        root: "sequence-cwu",
+        attrs: ' id="SEQLST-1"',
+        number: "20230292686",
+        kind: "A1",
+      }) +
+      whole({ root, number: "20230292687", kind: "A1" });
+
+    assert.deepEqual(await idsOf({ format: ipa, data }), [
+      "US20230292686A1",
+      "US20230292686A1-SEQLST-1",
+      "US20230292687A1",
+    ]);
+  });
+
+  test("split after a grant, and after its sequence listing", async () => {
+    const root = "us-patent-grant";
+    const data =
+      whole({ root, number: "06838079", kind: "B2" }) +
+      whole({ root: "sequence-cwu", attrs: ' id="SEQLST-1"', number: "06838079", kind: "B2" }) +
+      whole({ root, number: "06838080", kind: "B2" });
+
+    assert.deepEqual(await idsOf({ format: ipg, data }), [
+      "US6838079B2",
+      "US6838079B2-SEQLST-1",
+      "US6838080B2",
+    ]);
+  });
+
+  test("don't split at a declaration embedded in a sequence listing", async () => {
+    const data = whole({
+      root: "sequence-cwu",
+      attrs: ' id="SEQLST-1"',
+      number: "20230292686",
+      kind: "A1",
+      body: '<doc><?xml version="1.0"?><ST26SequenceListing></ST26SequenceListing></doc>',
+    });
+
+    assert.deepEqual(await idsOf({ format: ipa, data }), ["US20230292686A1-SEQLST-1"]);
+  });
 });
 
 describe("xml-stylesheet lines", () => {

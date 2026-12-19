@@ -74,11 +74,11 @@ ipg230509.zip     → split/ipg230509/US11641973B2.xml.gz      (sha256 f348935f�
 ipg230509_r1.zip  → split/ipg230509_r1/US11641973B2.xml.gz   (sha256 00ce6516…)
 ```
 
-The splitter keeps every copy and never picks one. Across the corpus (2026-11-21 scan), 415,881
+The splitter keeps every copy and never picks one. Across the corpus (2026-12-19 scan), 417,908
 ids appear in more than one zip:
 
-- **Revisions** (`_r1`, `_r2`): 415,860 ids. 391,754 are byte-identical copies; 24,106 differ
-  (22,917 applications, 1,189 grants).
+- **Revisions** (`_r1`, `_r2`): 417,887 ids. 393,521 are byte-identical copies; 24,366 differ
+  (23,177 applications, 1,189 grants).
 - **APS:** 21 grants that a later week reprints with their original issue date, such as
   `US4703433` in `pftaps19871027_wk43` and `pftaps19871110_wk45`. 18 of the 21 differ.
 
