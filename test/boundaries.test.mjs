@@ -7,10 +7,10 @@ import { splitAtLines } from "../lib/boundaries.mjs";
  * Feed `input` in chunks of `size` bytes, with an empty chunk between each, and collect the pieces
  * with their bytes as latin1 text.
  *
- * @param {{ input: string, marker: string, size: number, follows?: (byte: number) => boolean }} opts
+ * @param {{ input: string, marker: string, size: number, closers?: string[], follows?: (byte: number) => boolean }} opts
  * @returns {Promise<{ kind: string, offset: number, text: string }[]>}
  */
-const split = async ({ input, marker, size, follows }) => {
+const split = async ({ input, marker, size, closers, follows }) => {
   const bytes = Buffer.from(input, "latin1");
   const chunks = async function* () {
     for (let at = 0; at < bytes.length; at += size) {
@@ -23,6 +23,7 @@ const split = async ({ input, marker, size, follows }) => {
   for await (const { kind, offset, bytes: piece } of splitAtLines({
     chunks: chunks(),
     marker,
+    ...(closers ? { closers } : {}),
     ...(follows ? { follows } : {}),
   })) {
     out.push({ kind, offset, text: piece.toString("latin1") });
@@ -34,11 +35,15 @@ const split = async ({ input, marker, size, follows }) => {
 /**
  * Assert the same pieces for every chunk size from 1 byte to the whole input.
  *
- * @param {{ input: string, marker: string, expected: { kind: string, offset: number, text: string }[], follows?: (byte: number) => boolean }} opts
+ * @param {{ input: string, marker: string, expected: { kind: string, offset: number, text: string }[], closers?: string[], follows?: (byte: number) => boolean }} opts
  */
-const assertEverySize = async ({ input, marker, expected, follows }) => {
+const assertEverySize = async ({ input, marker, expected, closers, follows }) => {
   for (let size = 1; size <= input.length; size++) {
-    assert.deepEqual(await split({ input, marker, size, follows }), expected, `chunk size ${size}`);
+    assert.deepEqual(
+      await split({ input, marker, size, closers, follows }),
+      expected,
+      `chunk size ${size}`,
+    );
   }
 };
 
@@ -117,6 +122,49 @@ describe("splitAtLines: XML-style LF text", () => {
         { kind: "document", offset: 0, text: doc1 },
         { kind: "document", offset: 17, text: doc2 },
       ],
+    });
+  });
+});
+
+describe("splitAtLines: closers", () => {
+  test("splits at a marker right after a closer, on the same line", async () => {
+    const doc1 = "<?xml v?>\n<a>1</a>";
+    const doc2 = "<?xml v?>\n<bb>2</bb>";
+    const doc3 = "<?xml v?>\n<a>3</a>\n";
+    const doc4 = "<?xml v?>\n<a>4</a>\n";
+
+    await assertEverySize({
+      input: doc1 + doc2 + doc3 + doc4,
+      marker: "<?xml",
+      closers: ["</a>", "</bb>"],
+      expected: [
+        { kind: "document", offset: 0, text: doc1 },
+        { kind: "document", offset: 18, text: doc2 },
+        { kind: "document", offset: 38, text: doc3 },
+        { kind: "document", offset: 57, text: doc4 },
+      ],
+    });
+  });
+
+  test("doesn't split at a same-line marker after anything else", async () => {
+    const doc = "<?xml v?>\n<a><s><?xml v?><t/></s><?xml v?></b><?xml v?></a> <?xml v?>\n";
+
+    await assertEverySize({
+      input: doc,
+      marker: "<?xml",
+      closers: ["</a>"],
+      expected: [{ kind: "document", offset: 0, text: doc }],
+    });
+  });
+
+  test("doesn't split after a closer without the follow byte", async () => {
+    const doc = "<?xml v?>\n<a></a><?xml-stylesheet?>\n";
+
+    await assertEverySize({
+      input: doc,
+      marker: "<?xml",
+      closers: ["</a>"],
+      expected: [{ kind: "document", offset: 0, text: doc }],
     });
   });
 });
