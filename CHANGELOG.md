@@ -1,5 +1,11 @@
 # patent-splitter
 
+## 0.0.5
+
+### Patch Changes
+
+- [#9](https://github.com/ipference/patent-splitter/pull/9) [`ec4b002`](https://github.com/ipference/patent-splitter/commit/ec4b002f736189df9283820a8b5002ed7fed5b35) - Split documents that start on the same line as the previous one's closing tag. They were merged into the previous document with no warning. This recovers 4,444 documents in 55 USPTO zips: application weeks from 2003, 2023, December 2025, and January 2026, and five grant zips from 2023 and 2025.
+
 ## 0.0.4
 
 ### Patch Changes
